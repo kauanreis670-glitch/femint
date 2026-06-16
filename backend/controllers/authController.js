@@ -1,8 +1,7 @@
 const User = require('../models/User');
-const Account = require('../models/Account');
+const { query } = require('../config/database');
 const bcrypt = require('bcrypt');
 const jwt = require('jsonwebtoken');
-const { loadData, saveData, generateId } = require('../config/store');
 
 exports.register = async (req, res) => {
     try {
@@ -12,12 +11,12 @@ exports.register = async (req, res) => {
             return res.status(400).json({ error: 'Senhas não conferem' });
         }
         
-        const existingEmail = User.findByEmail(email);
+        const existingEmail = await User.findByEmail(email);
         if (existingEmail) {
             return res.status(400).json({ error: 'E-mail já cadastrado' });
         }
         
-        const existingCpf = User.findByCpf(cpf);
+        const existingCpf = await User.findByCpf(cpf);
         if (existingCpf) {
             return res.status(400).json({ error: 'CPF já cadastrado' });
         }
@@ -27,16 +26,10 @@ exports.register = async (req, res) => {
         const token = jwt.sign({ id: userId }, process.env.JWT_SECRET, { expiresIn: '24h' });
         
         // Registra log de acesso
-        const logs = loadData('logs_acesso');
-        logs.push({
-            id: generateId(logs),
-            usuario_id: userId,
-            ip_address: req.ip,
-            user_agent: req.get('User-Agent'),
-            data_acesso: new Date().toISOString(),
-            sucesso: true
-        });
-        saveData('logs_acesso', logs);
+        await query(
+            'INSERT INTO logs_acesso (usuario_id, ip_address, user_agent, sucesso) VALUES ($1, $2, $3, $4)',
+            [userId, req.ip, req.get('User-Agent'), true]
+        );
         
         res.status(201).json({ message: 'Cadastro realizado com sucesso', token });
     } catch (error) {
@@ -49,39 +42,26 @@ exports.login = async (req, res) => {
     try {
         const { identificador, senha, lembrar } = req.body;
         
-        let user = User.findByEmail(identificador);
+        let user = await User.findByEmail(identificador);
         if (!user) {
-            user = User.findByCpf(identificador);
+            user = await User.findByCpf(identificador);
         }
         
-        // Registra log de acesso (mesmo se falhar)
-        const logs = loadData('logs_acesso');
-        
         if (!user) {
-            logs.push({
-                id: generateId(logs),
-                usuario_id: 0,
-                ip_address: req.ip,
-                user_agent: req.get('User-Agent'),
-                data_acesso: new Date().toISOString(),
-                sucesso: false
-            });
-            saveData('logs_acesso', logs);
+            await query(
+                'INSERT INTO logs_acesso (usuario_id, ip_address, user_agent, sucesso) VALUES ($1, $2, $3, $4)',
+                [0, req.ip, req.get('User-Agent'), false]
+            );
             return res.status(401).json({ error: 'Credenciais inválidas' });
         }
         
         const passwordMatch = await bcrypt.compare(senha, user.senha_hash);
         
         if (!passwordMatch) {
-            logs.push({
-                id: generateId(logs),
-                usuario_id: user.id,
-                ip_address: req.ip,
-                user_agent: req.get('User-Agent'),
-                data_acesso: new Date().toISOString(),
-                sucesso: false
-            });
-            saveData('logs_acesso', logs);
+            await query(
+                'INSERT INTO logs_acesso (usuario_id, ip_address, user_agent, sucesso) VALUES ($1, $2, $3, $4)',
+                [user.id, req.ip, req.get('User-Agent'), false]
+            );
             return res.status(401).json({ error: 'Credenciais inválidas' });
         }
         
@@ -89,15 +69,10 @@ exports.login = async (req, res) => {
         const token = jwt.sign({ id: user.id }, process.env.JWT_SECRET, { expiresIn });
         
         // Registra log de sucesso
-        logs.push({
-            id: generateId(logs),
-            usuario_id: user.id,
-            ip_address: req.ip,
-            user_agent: req.get('User-Agent'),
-            data_acesso: new Date().toISOString(),
-            sucesso: true
-        });
-        saveData('logs_acesso', logs);
+        await query(
+            'INSERT INTO logs_acesso (usuario_id, ip_address, user_agent, sucesso) VALUES ($1, $2, $3, $4)',
+            [user.id, req.ip, req.get('User-Agent'), true]
+        );
         
         res.json({ 
             message: 'Login realizado com sucesso', 

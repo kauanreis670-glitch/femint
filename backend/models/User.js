@@ -1,4 +1,4 @@
-const { loadData, saveData, generateId } = require('../config/store');
+const { query } = require('../config/database');
 const bcrypt = require('bcrypt');
 
 function gerarChavePixAleatoria() {
@@ -13,141 +13,128 @@ function gerarChavePixAleatoria() {
 class User {
     static async create(userData) {
         const { nome_completo, cpf, data_nascimento, email, telefone, endereco, senha } = userData;
-        const users = loadData('usuarios');
-        const accounts = loadData('contas');
-        const configs = loadData('configuracoes');
         
         const senha_hash = await bcrypt.hash(senha, 10);
         const chavePix = gerarChavePixAleatoria();
         
-        const newUser = {
-            id: generateId(users),
-            nome_completo,
-            cpf,
-            data_nascimento,
-            email,
-            telefone,
-            endereco,
-            senha_hash,
-            foto_perfil: null,
-            twofa_enabled: false,
-            twofa_secret: null,
-            chave_pix_aleatoria: chavePix,
-            chaves_pix_historico: [
-                { chave: chavePix, data_geracao: new Date().toISOString() }
-            ],
-            created_at: new Date().toISOString(),
-            updated_at: new Date().toISOString()
-        };
+        // Insert user
+        const userResult = await query(
+            'INSERT INTO usuarios (nome_completo, cpf, data_nascimento, email, telefone, endereco, senha_hash, chave_pix_aleatoria) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id',
+            [nome_completo, cpf, data_nascimento, email, telefone, endereco, senha_hash, chavePix]
+        );
+        const userId = userResult.rows[0].id;
         
-        users.push(newUser);
-        saveData('usuarios', users);
+        // Insert into chaves_pix_historico
+        await query(
+            'INSERT INTO chaves_pix_historico (usuario_id, chave) VALUES ($1, $2)',
+            [userId, chavePix]
+        );
         
+        // Create account
         const conta_numero = Math.floor(10000 + Math.random() * 90000) + '-' + Math.floor(Math.random() * 10);
-        const newAccount = {
-            id: generateId(accounts),
-            usuario_id: newUser.id,
-            numero_conta: conta_numero,
-            agencia: '0001',
-            tipo_conta: 'corrente',
-            saldo: 200.00,
-            status: 'ativa',
-            created_at: new Date().toISOString(),
-            updated_at: new Date().toISOString()
-        };
+        await query(
+            'INSERT INTO contas (usuario_id, numero_conta, agencia, tipo_conta, saldo, status) VALUES ($1, $2, $3, $4, $5, $6)',
+            [userId, conta_numero, '0001', 'corrente', 200.00, 'ativa']
+        );
         
-        accounts.push(newAccount);
-        saveData('contas', accounts);
+        // Create config
+        await query(
+            'INSERT INTO configuracoes (usuario_id, notificacoes_email, notificacoes_sms, tema) VALUES ($1, $2, $3, $4)',
+            [userId, true, true, 'claro']
+        );
         
-        const newConfig = {
-            id: generateId(configs),
-            usuario_id: newUser.id,
-            notificacoes_email: true,
-            notificacoes_sms: true,
-            tema: 'claro'
-        };
-        
-        configs.push(newConfig);
-        saveData('configuracoes', configs);
-        
-        return newUser.id;
+        return userId;
     }
     
-    static findByEmail(email) {
-        const users = loadData('usuarios');
-        return users.find(u => u.email === email);
+    static async findByEmail(email) {
+        const result = await query('SELECT * FROM usuarios WHERE email = $1', [email]);
+        return result.rows[0] || null;
     }
     
-    static findByCpf(cpf) {
-        const users = loadData('usuarios');
-        return users.find(u => u.cpf === cpf);
+    static async findByCpf(cpf) {
+        const result = await query('SELECT * FROM usuarios WHERE cpf = $1', [cpf]);
+        return result.rows[0] || null;
     }
     
-    static findById(id) {
-        const users = loadData('usuarios');
-        return users.find(u => u.id === id);
+    static async findById(id) {
+        const result = await query('SELECT * FROM usuarios WHERE id = $1', [id]);
+        const user = result.rows[0];
+        if (!user) return null;
+        
+        // Get chaves_pix_historico
+        const chavesResult = await query('SELECT * FROM chaves_pix_historico WHERE usuario_id = $1 ORDER BY data_geracao DESC', [id]);
+        user.chaves_pix_historico = chavesResult.rows;
+        return user;
     }
     
-    static findByPixKey(chave, tipo) {
-        const users = loadData('usuarios');
-        if (tipo === 'cpf') return users.find(u => u.cpf === chave);
-        if (tipo === 'email') return users.find(u => u.email === chave);
-        if (tipo === 'telefone') return users.find(u => u.telefone === chave);
-        if (tipo === 'aleatoria') return users.find(u => u.chave_pix_aleatoria === chave || u.chaves_pix_historico?.some(k => k.chave === chave));
+    static async findByPixKey(chave, tipo) {
+        if (tipo === 'cpf') {
+            const result = await query('SELECT * FROM usuarios WHERE cpf = $1', [chave]);
+            return result.rows[0] || null;
+        }
+        if (tipo === 'email') {
+            const result = await query('SELECT * FROM usuarios WHERE email = $1', [chave]);
+            return result.rows[0] || null;
+        }
+        if (tipo === 'telefone') {
+            const result = await query('SELECT * FROM usuarios WHERE telefone = $1', [chave]);
+            return result.rows[0] || null;
+        }
+        if (tipo === 'aleatoria') {
+            let result = await query('SELECT * FROM usuarios WHERE chave_pix_aleatoria = $1', [chave]);
+            if (result.rows[0]) return result.rows[0];
+            result = await query('SELECT u.* FROM usuarios u JOIN chaves_pix_historico cph ON u.id = cph.usuario_id WHERE cph.chave = $1', [chave]);
+            return result.rows[0] || null;
+        }
         return null;
     }
     
-    static update(id, userData) {
-        const users = loadData('usuarios');
-        const userIndex = users.findIndex(u => u.id === id);
+    static async update(id, userData) {
+        const fields = [];
+        const values = [];
+        let idx = 1;
         
-        if (userIndex !== -1) {
-            users[userIndex] = {
-                ...users[userIndex],
-                ...userData,
-                updated_at: new Date().toISOString()
-            };
-            saveData('usuarios', users);
-        }
-    }
-    
-    static gerarNovaChavePix(id) {
-        const users = loadData('usuarios');
-        const userIndex = users.findIndex(u => u.id === id);
-        
-        if (userIndex !== -1) {
-            const novaChave = gerarChavePixAleatoria();
-            users[userIndex].chave_pix_aleatoria = novaChave;
-            
-            if (!users[userIndex].chaves_pix_historico) {
-                users[userIndex].chaves_pix_historico = [];
+        for (const [key, value] of Object.entries(userData)) {
+            if (['nome_completo', 'cpf', 'data_nascimento', 'email', 'telefone', 'endereco', 'foto_perfil', 'twofa_enabled', 'twofa_secret'].includes(key)) {
+                fields.push(`${key} = $${idx}`);
+                values.push(value);
+                idx++;
             }
-            
-            users[userIndex].chaves_pix_historico.push({
-                chave: novaChave,
-                data_geracao: new Date().toISOString()
-            });
-            
-            users[userIndex].updated_at = new Date().toISOString();
-            saveData('usuarios', users);
-            return novaChave;
         }
-        return null;
+        
+        if (fields.length === 0) return;
+        
+        fields.push(`updated_at = CURRENT_TIMESTAMP`);
+        values.push(id);
+        
+        await query(
+            `UPDATE usuarios SET ${fields.join(', ')} WHERE id = $${idx}`,
+            values
+        );
+    }
+    
+    static async gerarNovaChavePix(id) {
+        const novaChave = gerarChavePixAleatoria();
+        
+        await query(
+            'UPDATE usuarios SET chave_pix_aleatoria = $1, updated_at = CURRENT_TIMESTAMP WHERE id = $2',
+            [novaChave, id]
+        );
+        
+        await query(
+            'INSERT INTO chaves_pix_historico (usuario_id, chave) VALUES ($1, $2)',
+            [id, novaChave]
+        );
+        
+        return novaChave;
     }
     
     static async updatePassword(id, novaSenha) {
-        const users = loadData('usuarios');
-        const userIndex = users.findIndex(u => u.id === id);
-        
-        if (userIndex !== -1) {
-            const senha_hash = await bcrypt.hash(novaSenha, 10);
-            users[userIndex] = {
-                ...users[userIndex],
-                senha_hash,
-                updated_at: new Date().toISOString()
-            };
-            saveData('usuarios', users);
-        }
+        const senha_hash = await bcrypt.hash(novaSenha, 10);
+        await query(
+            'UPDATE usuarios SET senha_hash = $1, updated_at = CURRENT_TIMESTAMP WHERE id = $2',
+            [senha_hash, id]
+        );
     }
 }
 

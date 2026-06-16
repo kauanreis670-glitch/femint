@@ -1,7 +1,7 @@
 const User = require('../models/User');
 const Account = require('../models/Account');
 const Transaction = require('../models/Transaction');
-const { loadData, saveData, generateId } = require('../config/store');
+const { query } = require('../config/database');
 const bcrypt = require('bcrypt');
 
 exports.getDashboard = async (req, res) => {
@@ -32,7 +32,7 @@ exports.getDashboard = async (req, res) => {
 exports.buscarBeneficiarioPIX = async (req, res) => {
     try {
         const { chave, tipo } = req.body;
-        const user = User.findByPixKey(chave, tipo);
+        const user = await User.findByPixKey(chave, tipo);
         
         if (!user) {
             return res.status(404).json({ error: 'Beneficiário não encontrado' });
@@ -51,26 +51,26 @@ exports.realizarPIX = async (req, res) => {
     try {
         const { chave_pix, tipo_chave, valor } = req.body;
         
-        const beneficiario = User.findByPixKey(chave_pix, tipo_chave);
+        const beneficiario = await User.findByPixKey(chave_pix, tipo_chave);
         if (!beneficiario) {
             return res.status(404).json({ error: 'Beneficiário não encontrado' });
         }
         
         const account = await Account.findByUserId(req.user.id);
         
-        if (account.saldo < valor) {
+        if (parseFloat(account.saldo) < parseFloat(valor)) {
             return res.status(400).json({ error: 'Saldo insuficiente' });
         }
         
-        await Account.updateSaldo(account.id, -valor);
+        await Account.updateSaldo(account.id, -parseFloat(valor));
         
         const contaBeneficiario = await Account.findByUserId(beneficiario.id);
-        await Account.updateSaldo(contaBeneficiario.id, valor);
+        await Account.updateSaldo(contaBeneficiario.id, parseFloat(valor));
         
-        const transacao_id = await Transaction.create(account.id, 'pix', -valor, `PIX para ${beneficiario.nome_completo}`);
+        const transacao_id = await Transaction.create(account.id, 'pix', -parseFloat(valor), `PIX para ${beneficiario.nome_completo}`);
         await Transaction.createPIX({ transacao_id, chave_pix, tipo_chave, beneficiario_nome: beneficiario.nome_completo });
         
-        await Transaction.create(contaBeneficiario.id, 'pix', valor, `PIX de ${(await User.findById(req.user.id)).nome_completo}`);
+        await Transaction.create(contaBeneficiario.id, 'pix', parseFloat(valor), `PIX de ${(await User.findById(req.user.id)).nome_completo}`);
         
         res.json({ message: 'PIX realizado com sucesso', transacao_id, beneficiario_nome: beneficiario.nome_completo });
     } catch (error) {
@@ -94,7 +94,7 @@ exports.getMinhaChavePix = async (req, res) => {
 
 exports.gerarNovaChavePix = async (req, res) => {
     try {
-        const novaChave = User.gerarNovaChavePix(req.user.id);
+        const novaChave = await User.gerarNovaChavePix(req.user.id);
         res.json({ chave_pix: novaChave });
     } catch (error) {
         console.error('Erro ao gerar nova chave PIX:', error);
@@ -117,8 +117,8 @@ exports.realizarTransferencia = async (req, res) => {
     try {
         const { tipo, banco, agencia, conta, valor, beneficiario_nome } = req.body;
         
-        const accounts = loadData('contas');
-        const contaDestino = accounts.find(a => a.agencia === agencia && a.numero_conta === conta);
+        const accountsResult = await query('SELECT * FROM contas WHERE agencia = $1 AND numero_conta = $2', [agencia, conta]);
+        const contaDestino = accountsResult.rows[0];
         
         if (!contaDestino) {
             return res.status(404).json({ error: 'Conta não encontrada' });
@@ -126,28 +126,20 @@ exports.realizarTransferencia = async (req, res) => {
         
         const account = await Account.findByUserId(req.user.id);
         
-        if (account.saldo < valor) {
+        if (parseFloat(account.saldo) < parseFloat(valor)) {
             return res.status(400).json({ error: 'Saldo insuficiente' });
         }
         
-        await Account.updateSaldo(account.id, -valor);
-        await Account.updateSaldo(contaDestino.id, valor);
+        await Account.updateSaldo(account.id, -parseFloat(valor));
+        await Account.updateSaldo(contaDestino.id, parseFloat(valor));
         
-        const transacao_id = await Transaction.create(account.id, 'transferencia', -valor, `Transferência para ${beneficiario_nome}`);
-        await Transaction.create(contaDestino.id, 'transferencia', valor, `Transferência de ${(await User.findById(req.user.id)).nome_completo}`);
+        const transacao_id = await Transaction.create(account.id, 'transferencia', -parseFloat(valor), `Transferência para ${beneficiario_nome}`);
+        await Transaction.create(contaDestino.id, 'transferencia', parseFloat(valor), `Transferência de ${(await User.findById(req.user.id)).nome_completo}`);
         
-        const transferencias = loadData('transferencias');
-        transferencias.push({
-            id: generateId(transferencias),
-            transacao_id,
-            tipo_transferencia: tipo,
-            banco_destino: banco,
-            agencia_destino: agencia,
-            conta_destino: conta,
-            nome_beneficiario: beneficiario_nome,
-            data_transacao: new Date().toISOString()
-        });
-        saveData('transferencias', transferencias);
+        await query(
+            'INSERT INTO transferencias (transacao_id, tipo_transferencia, banco_destino, agencia_destino, conta_destino, nome_beneficiario) VALUES ($1, $2, $3, $4, $5, $6)',
+            [transacao_id, tipo, banco, agencia, conta, beneficiario_nome]
+        );
         
         res.json({ message: 'Transferência realizada com sucesso', transacao_id, beneficiario_nome });
     } catch (error) {
@@ -159,8 +151,9 @@ exports.realizarTransferencia = async (req, res) => {
 exports.getTransferenciasHistorico = async (req, res) => {
     try {
         const account = await Account.findByUserId(req.user.id);
-        const transacoes = Transaction.findByContaId(account.id);
-        const transferencias = loadData('transferencias');
+        const transacoes = await Transaction.findByContaId(account.id);
+        const transferenciasResult = await query('SELECT * FROM transferencias');
+        const transferencias = transferenciasResult.rows;
         
         const historico = transacoes.filter(t => t.tipo === 'transferencia').map(t => {
             const detalhe = transferencias.find(tf => tf.transacao_id === t.id);
@@ -176,9 +169,8 @@ exports.getTransferenciasHistorico = async (req, res) => {
 
 exports.getEmprestimos = async (req, res) => {
     try {
-        const emprestimos = loadData('emprestimos');
-        const userEmprestimos = emprestimos.filter(e => e.usuario_id === req.user.id);
-        res.json(userEmprestimos);
+        const result = await query('SELECT * FROM emprestimos WHERE usuario_id = $1', [req.user.id]);
+        res.json(result.rows);
     } catch (error) {
         console.error('Erro ao obter empréstimos:', error);
         res.status(500).json({ error: 'Erro interno do servidor' });
@@ -189,32 +181,19 @@ exports.solicitarEmprestimo = async (req, res) => {
     try {
         const { valor, parcelas } = req.body;
         const account = await Account.findByUserId(req.user.id);
-        const emprestimos = loadData('emprestimos');
         
         const taxaJuros = 0.015;
         const valorTotal = valor * Math.pow(1 + taxaJuros, parcelas);
         const valorParcela = valorTotal / parcelas;
         
-        const novoEmprestimo = {
-            id: generateId(emprestimos),
-            usuario_id: req.user.id,
-            conta_id: account.id,
-            valor,
-            parcelas,
-            valor_parcela: valorParcela,
-            valor_total: valorTotal,
-            taxa_juros: taxaJuros,
-            data_solicitacao: new Date().toISOString(),
-            parcela_atual: 0,
-            status: 'ativo',
-            parcelas_pagas: []
-        };
+        const result = await query(
+            'INSERT INTO emprestimos (usuario_id, conta_id, valor, parcelas, valor_parcela, valor_total, taxa_juros, status) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING *',
+            [req.user.id, account.id, valor, parcelas, valorParcela, valorTotal, taxaJuros, 'ativo']
+        );
+        const novoEmprestimo = result.rows[0];
         
-        emprestimos.push(novoEmprestimo);
-        saveData('emprestimos', emprestimos);
-        
-        await Account.updateSaldo(account.id, valor);
-        await Transaction.create(account.id, 'emprestimo', valor, 'Empréstimo recebido');
+        await Account.updateSaldo(account.id, parseFloat(valor));
+        await Transaction.create(account.id, 'emprestimo', parseFloat(valor), 'Empréstimo recebido');
         
         res.json({ message: 'Empréstimo solicitado com sucesso', emprestimo: novoEmprestimo });
     } catch (error) {
@@ -226,8 +205,8 @@ exports.solicitarEmprestimo = async (req, res) => {
 exports.pagarParcelaEmprestimo = async (req, res) => {
     try {
         const { emprestimoId } = req.params;
-        const emprestimos = loadData('emprestimos');
-        const emprestimo = emprestimos.find(e => e.id === parseInt(emprestimoId));
+        const result = await query('SELECT * FROM emprestimos WHERE id = $1', [emprestimoId]);
+        const emprestimo = result.rows[0];
         
         if (!emprestimo) {
             return res.status(404).json({ error: 'Empréstimo não encontrado' });
@@ -243,26 +222,24 @@ exports.pagarParcelaEmprestimo = async (req, res) => {
         
         const account = await Account.findByUserId(req.user.id);
         
-        if (account.saldo < emprestimo.valor_parcela) {
+        if (parseFloat(account.saldo) < parseFloat(emprestimo.valor_parcela)) {
             return res.status(400).json({ error: 'Saldo insuficiente' });
         }
         
-        await Account.updateSaldo(account.id, -emprestimo.valor_parcela);
-        await Transaction.create(account.id, 'pagamento_emprestimo', -emprestimo.valor_parcela, `Parcela ${emprestimo.parcela_atual + 1} de empréstimo`);
+        await Account.updateSaldo(account.id, -parseFloat(emprestimo.valor_parcela));
+        await Transaction.create(account.id, 'pagamento_emprestimo', -parseFloat(emprestimo.valor_parcela), `Parcela ${emprestimo.parcela_atual + 1} de empréstimo`);
         
-        emprestimo.parcela_atual += 1;
-        emprestimo.parcelas_pagas.push({
-            data_pagamento: new Date().toISOString(),
-            valor_pago: emprestimo.valor_parcela
-        });
+        const novaParcelaAtual = emprestimo.parcela_atual + 1;
+        const novoStatus = novaParcelaAtual >= emprestimo.parcelas ? 'quitado' : 'ativo';
         
-        if (emprestimo.parcela_atual >= emprestimo.parcelas) {
-            emprestimo.status = 'quitado';
-        }
+        await query(
+            'UPDATE emprestimos SET parcela_atual = $1, status = $2 WHERE id = $3',
+            [novaParcelaAtual, novoStatus, emprestimoId]
+        );
         
-        saveData('emprestimos', emprestimos);
+        const updatedResult = await query('SELECT * FROM emprestimos WHERE id = $1', [emprestimoId]);
         
-        res.json({ message: 'Parcela paga com sucesso', emprestimo });
+        res.json({ message: 'Parcela paga com sucesso', emprestimo: updatedResult.rows[0] });
     } catch (error) {
         console.error('Erro ao pagar parcela:', error);
         res.status(500).json({ error: 'Erro interno do servidor' });

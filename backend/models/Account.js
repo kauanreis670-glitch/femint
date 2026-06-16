@@ -1,41 +1,34 @@
-const { loadData, saveData } = require('../config/store');
+const { query } = require('../config/database');
 
 class Account {
-  static findByUserId(usuario_id) {
-    const accounts = loadData('contas');
-    return accounts.find(a => a.usuario_id === usuario_id);
+  static async findByUserId(usuario_id) {
+    const result = await query('SELECT * FROM contas WHERE usuario_id = $1', [usuario_id]);
+    return result.rows[0] || null;
   }
   
-  static findByNumero(numero_conta) {
-    const accounts = loadData('contas');
-    return accounts.find(a => a.numero_conta === numero_conta);
+  static async findByNumero(numero_conta) {
+    const result = await query('SELECT * FROM contas WHERE numero_conta = $1', [numero_conta]);
+    return result.rows[0] || null;
   }
   
-  static getSaldo(usuario_id) {
-    const account = this.findByUserId(usuario_id);
-    return account ? account.saldo : 0;
+  static async getSaldo(usuario_id) {
+    const account = await this.findByUserId(usuario_id);
+    return account ? parseFloat(account.saldo) : 0;
   }
   
-  static updateSaldo(conta_id, valor) {
-    const accounts = loadData('contas');
-    const accountIndex = accounts.findIndex(a => a.id === conta_id);
-    
-    if (accountIndex !== -1) {
-      accounts[accountIndex] = {
-        ...accounts[accountIndex],
-        saldo: accounts[accountIndex].saldo + valor,
-        updated_at: new Date().toISOString()
-      };
-      saveData('contas', accounts);
-    }
+  static async updateSaldo(conta_id, valor) {
+    await query(
+      'UPDATE contas SET saldo = saldo + $1, updated_at = CURRENT_TIMESTAMP WHERE id = $2',
+      [valor, conta_id]
+    );
   }
   
-  static getHistorico(conta_id, limit = 10) {
-    const transactions = loadData('transacoes');
-    const accountTransactions = transactions.filter(t => t.conta_id === conta_id);
-    // Ordena por data (mais recente primeiro)
-    accountTransactions.sort((a, b) => new Date(b.data_transacao) - new Date(a.data_transacao));
-    return accountTransactions.slice(0, limit);
+  static async getHistorico(conta_id, limit = 10) {
+    const result = await query(
+      'SELECT * FROM transacoes WHERE conta_id = $1 ORDER BY data_transacao DESC LIMIT $2',
+      [conta_id, limit]
+    );
+    return result.rows;
   }
 }
 

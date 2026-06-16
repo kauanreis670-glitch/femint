@@ -18,8 +18,18 @@ CREATE TABLE IF NOT EXISTS usuarios (
     foto_perfil VARCHAR(255) DEFAULT NULL,
     twofa_enabled BOOLEAN DEFAULT FALSE,
     twofa_secret VARCHAR(255) DEFAULT NULL,
+    chave_pix_aleatoria VARCHAR(255),
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+-- Tabela: Chaves PIX Historico
+CREATE TABLE IF NOT EXISTS chaves_pix_historico (
+    id SERIAL PRIMARY KEY,
+    usuario_id INTEGER NOT NULL,
+    chave VARCHAR(255) NOT NULL,
+    data_geracao TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (usuario_id) REFERENCES usuarios(id) ON DELETE CASCADE
 );
 
 -- Tabela: Contas
@@ -102,14 +112,17 @@ CREATE TABLE IF NOT EXISTS pagamentos (
 CREATE TABLE IF NOT EXISTS emprestimos (
     id SERIAL PRIMARY KEY,
     usuario_id INTEGER NOT NULL,
-    valor_solicitado NUMERIC(15,2) NOT NULL,
+    conta_id INTEGER NOT NULL,
+    valor NUMERIC(15,2) NOT NULL,
     taxa_juros NUMERIC(5,2) NOT NULL,
-    numero_parcelas INTEGER NOT NULL,
+    parcelas INTEGER NOT NULL,
     valor_parcela NUMERIC(15,2) NOT NULL,
     valor_total NUMERIC(15,2) NOT NULL,
-    status VARCHAR(20) NOT NULL DEFAULT 'solicitado',
+    parcela_atual INTEGER NOT NULL DEFAULT 0,
+    status VARCHAR(20) NOT NULL DEFAULT 'ativo',
     data_solicitacao TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    FOREIGN KEY (usuario_id) REFERENCES usuarios(id)
+    FOREIGN KEY (usuario_id) REFERENCES usuarios(id),
+    FOREIGN KEY (conta_id) REFERENCES contas(id)
 );
 
 -- Tabela: Investimentos
