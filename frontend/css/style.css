@@ -17,6 +17,25 @@ body {
     padding: 0;
 }
 
+/* Esconde todas as páginas e o main-container por padrão - MUITO EXPLÍCITO! */
+.page {
+    display: none !important;
+    width: 100%;
+    min-height: 100vh;
+}
+
+#login-page {
+    display: block !important;
+}
+
+#cadastro-page, #esqueci-senha-page {
+    display: none !important;
+}
+
+#main-container {
+    display: none !important;
+}
+
 /* Botões */
 .btn-primary {
     background: linear-gradient(135deg, var(--primary-color) 0%, var(--primary-light) 100%);

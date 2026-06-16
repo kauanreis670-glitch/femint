@@ -1,7 +1,10 @@
 const fs = require('fs');
 const path = require('path');
 
-const DATA_DIR = path.join(__dirname, '../data');
+// Usa /tmp no Vercel, e a pasta data localmente
+const DATA_DIR = process.env.VERCEL 
+  ? path.join('/tmp', 'data') 
+  : path.join(__dirname, '../data');
 
 // Cria o diretório de dados se não existir
 if (!fs.existsSync(DATA_DIR)) {

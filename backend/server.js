@@ -3,7 +3,8 @@ const cors = require('cors');
 const helmet = require('helmet');
 const xss = require('xss-clean');
 const rateLimit = require('express-rate-limit');
-require('dotenv').config();
+const path = require('path');
+require('dotenv').config({ path: path.join(__dirname, '.env') });
 
 // Inicializa o banco de dados
 require('./config/seed');
@@ -30,13 +31,16 @@ app.use('/api', limiter);
 app.use('/api/auth', authRoutes);
 app.use('/api/account', accountRoutes);
 
-app.use(express.static('../frontend'));
+// Servir arquivos estáticos do frontend
+app.use(express.static(path.join(__dirname, '../frontend')));
 
 app.get('/', (req, res) => {
-    res.sendFile('index.html', { root: '../frontend' });
+    res.sendFile(path.join(__dirname, '../frontend/index.html'));
 });
 
 app.listen(PORT, () => {
     console.log(`🚀 Servidor rodando na porta ${PORT}`);
     console.log(`📱 Acesse: http://localhost:${PORT}`);
 });
+
+module.exports = app;

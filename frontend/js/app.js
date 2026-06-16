@@ -44,28 +44,28 @@ function showPage(page) {
     
     // 1. Esconde todas as páginas iniciais (login, cadastro, esqueci-senha)
     document.querySelectorAll('.page').forEach(p => {
-        p.style.display = 'none';
+        p.style.setProperty('display', 'none', 'important');
     });
     
     // 2. Esconde o main-container (o dashboard todo)
-    document.getElementById('main-container').style.display = 'none';
+    document.getElementById('main-container').style.setProperty('display', 'none', 'important');
     
     // 3. Se for uma das páginas iniciais (login, cadastro, esqueci-senha), mostra apenas essa
     if (page === 'login' || page === 'cadastro' || page === 'esqueci-senha') {
-        document.getElementById(page + '-page').style.display = 'block';
+        document.getElementById(page + '-page').style.setProperty('display', 'block', 'important');
     } else {
         // 4. Se for uma página do dashboard: mostra o main-container, e a página correta dentro dele
-        document.getElementById('main-container').style.display = 'flex';
+        document.getElementById('main-container').style.setProperty('display', 'flex', 'important');
         
         // Esconde todas as páginas dentro do main-container
         document.getElementById('main-container').querySelectorAll('.main-content > div').forEach(section => {
-            section.style.display = 'none';
+            section.style.setProperty('display', 'none', 'important');
         });
         
         // Mostra a página correta (ex: page='pix' → 'pix-page')
         const targetSection = document.getElementById(page + '-page');
         if (targetSection) {
-            targetSection.style.display = 'block';
+            targetSection.style.setProperty('display', 'block', 'important');
         }
         
         // Atualiza o menu ativo
